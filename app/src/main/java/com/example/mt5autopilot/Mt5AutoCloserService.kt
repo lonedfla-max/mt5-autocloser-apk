@@ -14,100 +14,88 @@ class Mt5AutoCloserService : AccessibilityService() {
 
     companion object {
         private const val TAG = "Mt5AutoCloser"
-        private const val TARGET_PROFIT = 5.00 // Set your USD target here
+        private const val TARGET_PROFIT = 5.00
     }
 
-    private enum class CloseStage {
-        IDLE,
+    private enum class Stage {
+        SCANNING,
         WAITING_MENU,
         WAITING_CONFIRM
     }
 
-    private var stage = CloseStage.IDLE
-    private var lastActionTime = 0L
-    private val handler = Handler(Looper.getMainLooper())
+    private var stage = Stage.SCANNING
+    private var lastActionMs = 0L
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val now = System.currentTimeMillis()
 
-        // Reset stuck states if a popup was dismissed manually
-        if (stage != CloseStage.IDLE && now - lastActionTime > 4000L) {
-            stage = CloseStage.IDLE
+        if (stage != Stage.SCANNING && now - lastActionMs > 4000L) {
+            stage = Stage.SCANNING
         }
 
-        // Gather all visible windows (crucial for MT5 popup menus & dialogs)
-        val roots = mutableListOf<AccessibilityNodeInfo>()
-        windows?.forEach { window ->
-            window.root?.let { roots.add(it) }
-        }
-        if (roots.isEmpty()) {
-            rootInActiveWindow?.let { roots.add(it) }
-        }
+        val roots = collectVisibleRoots()
         if (roots.isEmpty()) return
 
         when (stage) {
-            CloseStage.IDLE -> {
-                if (now - lastActionTime < 1200L) return
-                val profitableNode = findProfitablePositionNode(roots)
-                if (profitableNode != null) {
-                    val bounds = Rect()
-                    profitableNode.getBoundsInScreen(bounds)
-                    if (!bounds.isEmpty) {
-                        Log.d(TAG, "Target reached! Long-pressing row at ${bounds.centerX()}, ${bounds.centerY()}")
-                        lastActionTime = now
-                        stage = CloseStage.WAITING_MENU
-                        performLongPress(bounds.centerX().toFloat(), bounds.centerY().toFloat())
-                    }
+            Stage.SCANNING -> {
+                if (now - lastActionMs < 1200L) return
+                val profitNode = findProfitNode(roots) ?: return
+                val bounds = Rect()
+                profitNode.getBoundsInScreen(bounds)
+                if (!bounds.isEmpty) {
+                    Log.d(TAG, "Profit >= $TARGET_PROFIT detected; long-pressing row")
+                    lastActionMs = now
+                    stage = Stage.WAITING_MENU
+                    longPress(bounds.centerX().toFloat(), bounds.centerY().toFloat())
                 }
             }
 
-            CloseStage.WAITING_MENU -> {
-                val closeMenuNode = findNodeByText(roots, listOf("Close position", "Close order"))
-                if (closeMenuNode != null) {
-                    Log.d(TAG, "Tapping 'Close position' menu item")
-                    lastActionTime = now
-                    stage = CloseStage.WAITING_CONFIRM
-                    clickOrTapNode(closeMenuNode)
-                }
+            Stage.WAITING_MENU -> {
+                val closeOption = findNodeContaining(roots, listOf("Close position", "Close order")) ?: return
+                Log.d(TAG, "Selecting close option from menu")
+                lastActionMs = now
+                stage = Stage.WAITING_CONFIRM
+                activateNode(closeOption)
             }
 
-            CloseStage.WAITING_CONFIRM -> {
-                val confirmNode = findNodeByText(roots, listOf("Close with profit", "Close with loss", "Close #"))
-                if (confirmNode != null) {
-                    Log.d(TAG, "Tapping final Close confirmation button")
-                    lastActionTime = now
-                    stage = CloseStage.IDLE
-                    clickOrTapNode(confirmNode)
-                }
+            Stage.WAITING_CONFIRM -> {
+                val confirmBtn = findNodeContaining(roots, listOf("Close with profit", "Close with loss", "Close #")) ?: return
+                Log.d(TAG, "Confirming position close")
+                lastActionMs = now
+                stage = Stage.SCANNING
+                activateNode(confirmBtn)
             }
         }
     }
 
-    /**
-     * Finds a position profit node >= TARGET_PROFIT while ignoring Balance, Equity,
-     * Margin, Free margin, and entry/current price strings (e.g. "1.08450 -> 1.08520").
-     */
-    private fun findProfitablePositionNode(roots: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
-        val excludedLabels = listOf("balance", "equity", "margin", "level", "positions", "orders")
-        val allNodes = mutableListOf<AccessibilityNodeInfo>()
-        roots.forEach { collectNodes(it, allNodes) }
+    private fun collectVisibleRoots(): List<AccessibilityNodeInfo> {
+        val list = mutableListOf<AccessibilityNodeInfo>()
+        windows?.forEach { win ->
+            win.root?.let { list.add(it) }
+        }
+        if (list.isEmpty()) {
+            rootInActiveWindow?.let { list.add(it) }
+        }
+        return list
+    }
 
-        for (node in allNodes) {
-            val rawText = node.text?.toString()?.trim() ?: continue
-            if (rawText.isEmpty() || rawText.contains("->") || rawText.contains("→") || rawText.contains("%")) {
-                continue
-            }
+    private fun findProfitNode(roots: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
+        val blockedWords = listOf("balance", "equity", "margin", "level", "positions", "orders")
+        val nodes = mutableListOf<AccessibilityNodeInfo>()
+        roots.forEach { walkNodes(it, nodes) }
 
-            // Skip header summary rows by checking sibling/parent text
-            val parentText = node.parent?.let { getCombinedText(it) }?.lowercase() ?: ""
-            if (excludedLabels.any { parentText.contains(it) }) continue
+        for (node in nodes) {
+            val raw = node.text?.toString()?.trim() ?: continue
+            if (raw.isEmpty() || raw.contains("->") || raw.contains("→") || raw.contains("%")) continue
 
-            // Match signed or unsigned decimal currency values like "5.40", "+12.85", "105.00"
-            // Exclude 5-decimal FX quotes like "1.08452"
-            val clean = rawText.replace(" ", "").replace(",", "")
-            if (Regex("^[+]?\\d+\\.\\d{2}$").matches(clean)) {
-                val profit = clean.toDoubleOrNull() ?: continue
-                if (profit >= TARGET_PROFIT) {
+            val parentSummary = node.parent?.let { combinedText(it) }?.lowercase() ?: ""
+            if (blockedWords.any { parentSummary.contains(it) }) continue
+
+            val normalized = raw.replace(" ", "").replace(",", "")
+            if (Regex("^[+]?\\d+\\.\\d{2}$").matches(normalized)) {
+                val amount = normalized.toDoubleOrNull() ?: continue
+                if (amount >= TARGET_PROFIT) {
                     return node
                 }
             }
@@ -115,21 +103,20 @@ class Mt5AutoCloserService : AccessibilityService() {
         return null
     }
 
-    private fun findNodeByText(roots: List<AccessibilityNodeInfo>, queries: List<String>): AccessibilityNodeInfo? {
-        val allNodes = mutableListOf<AccessibilityNodeInfo>()
-        roots.forEach { collectNodes(it, allNodes) }
+    private fun findNodeContaining(roots: List<AccessibilityNodeInfo>, phrases: List<String>): AccessibilityNodeInfo? {
+        val nodes = mutableListOf<AccessibilityNodeInfo>()
+        roots.forEach { walkNodes(it, nodes) }
 
-        for (node in allNodes) {
+        for (node in nodes) {
             val text = node.text?.toString() ?: continue
-            if (queries.any { q -> text.contains(q, ignoreCase = true) }) {
+            if (phrases.any { phrase -> text.contains(phrase, ignoreCase = true) }) {
                 return node
             }
         }
         return null
     }
 
-    private fun clickOrTapNode(node: AccessibilityNodeInfo) {
-        // 1. Try walking up to a clickable parent first
+    private fun activateNode(node: AccessibilityNodeInfo) {
         var current: AccessibilityNodeInfo? = node
         while (current != null) {
             if (current.isClickable) {
@@ -139,38 +126,35 @@ class Mt5AutoCloserService : AccessibilityService() {
             current = current.parent
         }
 
-        // 2. Always dispatch a real coordinate tap on the node's center bounds as reliable fallback
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
         if (!bounds.isEmpty) {
-            handler.postDelayed({
-                performTap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
+            mainHandler.postDelayed({
+                tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
             }, 80L)
         }
     }
 
-    private fun performTap(x: Float, y: Float) {
+    private fun tap(x: Float, y: Float) {
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        dispatchGesture(gesture, null, null)
+        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
-    private fun performLongPress(x: Float, y: Float) {
+    private fun longPress(x: Float, y: Float) {
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 650L)
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        dispatchGesture(gesture, null, null)
+        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
-    private fun collectNodes(root: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
+    private fun walkNodes(root: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
         out.add(root)
         for (i in 0 until root.childCount) {
-            root.getChild(i)?.let { collectNodes(it, out) }
+            root.getChild(i)?.let { walkNodes(it, out) }
         }
     }
 
-    private fun getCombinedText(node: AccessibilityNodeInfo): String {
+    private fun combinedText(node: AccessibilityNodeInfo): String {
         val sb = StringBuilder()
         node.text?.let { sb.append(it).append(" ") }
         for (i in 0 until node.childCount) {
@@ -180,6 +164,6 @@ class Mt5AutoCloserService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        stage = CloseStage.IDLE
+        stage = Stage.SCANNING
     }
 }

@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">MT5 AutoCloser</string>
-    <string name="accessibility_service_description">Monitors MT5 mobile screen and taps Close position when profit target is reached.</string>
+    <string name="accessibility_service_description">Monitors MT5 Trade screen for profit target and closes positions automatically.</string>
 </resources>
