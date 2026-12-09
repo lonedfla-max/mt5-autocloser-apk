@@ -32,7 +32,6 @@ class Mt5AutoCloserService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (gestureInFlight) return
 
-        // Reset stuck states after 3.5 seconds
         if (stage != Stage.SCANNING && now - lastActionMs > 3500L) {
             stage = Stage.SCANNING
         }
@@ -105,6 +104,31 @@ class Mt5AutoCloserService : AccessibilityService() {
         }
     }
 
+    /**
+     * Executes a signal by tapping BUY or SELL [tradeCount] times on the Charts tab,
+     * then switching to the Trades tab so existing Profit % / Loss % guards monitor exits.
+     */
+    fun executeSignalAndSwitchToTrades(roots: List<AccessibilityNodeInfo>, isBuy: Boolean) {
+        val tradeCount = getSavedTradeCount().coerceAtLeast(1)
+        val buttonLabel = if (isBuy) "BUY" else "SELL"
+        val actionNode = findExactOrLeadingNode(roots, buttonLabel) ?: return
+        val actionBounds = getBestTappableBounds(actionNode)
+        if (actionBounds.isEmpty) return
+
+        val tradesTabNode = findExactOrLeadingNode(roots, "Trades")
+        val tradesTabBounds = tradesTabNode?.let { getBestTappableBounds(it) }
+
+        val tapSpacingMs = 160L
+        for (i in 0 until tradeCount) {
+            gestureTap(actionBounds.centerX().toFloat(), actionBounds.centerY().toFloat(), i * tapSpacingMs)
+        }
+
+        if (tradesTabBounds != null && !tradesTabBounds.isEmpty) {
+            val switchDelayMs = (tradeCount * tapSpacingMs) + 180L
+            gestureTap(tradesTabBounds.centerX().toFloat(), tradesTabBounds.centerY().toFloat(), switchDelayMs)
+        }
+    }
+
     private fun getSavedTargetPercent(): Double {
         val prefs = getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getFloat(
@@ -119,6 +143,11 @@ class Mt5AutoCloserService : AccessibilityService() {
             MainActivity.KEY_MAX_LOSS_PERCENT,
             MainActivity.DEFAULT_MAX_LOSS_PERCENT.toFloat()
         ).toDouble()
+    }
+
+    private fun getSavedTradeCount(): Int {
+        val prefs = getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getInt(MainActivity.KEY_TRADE_COUNT, MainActivity.DEFAULT_TRADE_COUNT)
     }
 
     private fun collectVisibleRoots(): List<AccessibilityNodeInfo> {

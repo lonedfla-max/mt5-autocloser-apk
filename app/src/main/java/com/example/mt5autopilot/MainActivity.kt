@@ -18,8 +18,10 @@ class MainActivity : Activity() {
         const val PREFS_NAME = "mt5_autocloser_prefs"
         const val KEY_TARGET_PERCENT = "target_profit_percent"
         const val KEY_MAX_LOSS_PERCENT = "max_loss_percent"
-        const val DEFAULT_TARGET_PERCENT = 1.0 // +1.0% of account balance
-        const val DEFAULT_MAX_LOSS_PERCENT = 2.0 // -2.0% of account balance
+        const val KEY_TRADE_COUNT = "trade_count_per_signal"
+        const val DEFAULT_TARGET_PERCENT = 1.0
+        const val DEFAULT_MAX_LOSS_PERCENT = 2.0
+        const val DEFAULT_TRADE_COUNT = 2
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,6 +30,7 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val savedProfitPercent = prefs.getFloat(KEY_TARGET_PERCENT, DEFAULT_TARGET_PERCENT.toFloat())
         val savedLossPercent = prefs.getFloat(KEY_MAX_LOSS_PERCENT, DEFAULT_MAX_LOSS_PERCENT.toFloat())
+        val savedTradeCount = prefs.getInt(KEY_TRADE_COUNT, DEFAULT_TRADE_COUNT)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -63,11 +66,24 @@ class MainActivity : Activity() {
             textSize = 18f
         }
 
+        val tradeCountLabel = TextView(this).apply {
+            text = "\nNumber of Trades per Signal:"
+            textSize = 15f
+        }
+
+        val tradeCountInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(savedTradeCount.toString())
+            hint = "e.g. 2"
+            textSize = 18f
+        }
+
         val saveBtn = Button(this).apply {
-            text = "Save Profit & Loss % Targets"
+            text = "Save Profit, Loss & Trade Count"
             setOnClickListener {
                 val parsedProfit = profitInput.text.toString().trim().toDoubleOrNull()
                 val parsedLoss = lossInput.text.toString().trim().toDoubleOrNull()
+                val parsedTradeCount = tradeCountInput.text.toString().trim().toIntOrNull()
 
                 if (parsedProfit == null || parsedProfit <= 0.0) {
                     Toast.makeText(this@MainActivity, "Enter a valid Profit % greater than 0", Toast.LENGTH_SHORT).show()
@@ -77,16 +93,21 @@ class MainActivity : Activity() {
                     Toast.makeText(this@MainActivity, "Enter a valid Loss % (0 or greater)", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
+                if (parsedTradeCount == null || parsedTradeCount < 1) {
+                    Toast.makeText(this@MainActivity, "Enter a valid trade count (1 or greater)", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
 
                 prefs.edit()
                     .putFloat(KEY_TARGET_PERCENT, parsedProfit.toFloat())
                     .putFloat(KEY_MAX_LOSS_PERCENT, parsedLoss.toFloat())
+                    .putInt(KEY_TRADE_COUNT, parsedTradeCount)
                     .apply()
 
                 val lossMsg = if (parsedLoss > 0.0) "-$parsedLoss%" else "Disabled"
                 Toast.makeText(
                     this@MainActivity,
-                    "Saved! Take-Profit: +$parsedProfit% | Stop-Loss: $lossMsg",
+                    "Saved! TP: +$parsedProfit% | SL: $lossMsg | Trades: $parsedTradeCount",
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -96,7 +117,7 @@ class MainActivity : Activity() {
             text = "\nHow it works:\n" +
                 "• Reads Account Balance & Top-Left Overall P&L on MT5 Trade tab.\n" +
                 "• Closes all positions if P&L >= +Profit % OR <= -Loss %.\n" +
-                "• Set Max Loss % to 0 to disable drawdown closing."
+                "• Opens your configured trade count on signal, then switches to Trades tab."
             textSize = 14f
         }
 
@@ -112,6 +133,8 @@ class MainActivity : Activity() {
         root.addView(profitInput)
         root.addView(lossLabel)
         root.addView(lossInput)
+        root.addView(tradeCountLabel)
+        root.addView(tradeCountInput)
         root.addView(saveBtn)
         root.addView(instructions)
         root.addView(openSettingsBtn)
