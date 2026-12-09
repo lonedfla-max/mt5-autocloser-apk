@@ -177,7 +177,7 @@ class Mt5AutoCloserService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val now = System.currentTimeMillis()
-        if (gestureInFlight || entryInFlight) return
+        if (entryInFlight) return
 
         if (stage != Stage.SCANNING && now - lastActionMs > 3500L) {
             stage = Stage.SCANNING
@@ -423,16 +423,19 @@ class Mt5AutoCloserService : AccessibilityService() {
     }
 
     private fun gestureTap(x: Float, y: Float, delayMs: Long) {
-        gestureInFlight = true
         mainHandler.postDelayed({
             val path = Path().apply { moveTo(x, y) }
-            val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 80L)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
             val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) { gestureInFlight = false }
-                override fun onCancelled(gestureDescription: GestureDescription?) { gestureInFlight = false }
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    Log.d(TAG, "Tap completed at ($x, $y)")
+                }
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    Log.w(TAG, "Tap cancelled at ($x, $y)")
+                }
             }, null)
-            if (!dispatched) gestureInFlight = false
+            Log.d(TAG, "dispatchGesture($x, $y, delay=$delayMs) -> $dispatched")
         }, delayMs)
     }
 
