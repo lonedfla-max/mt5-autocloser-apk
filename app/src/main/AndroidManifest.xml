@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
-        android:label="@string/app_name"
-        android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        android:allowBackup="true"
+        android:label="MT5 AutoCloser"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.DeviceDefault.Light">
 
         <activity
             android:name=".MainActivity"
@@ -16,8 +20,8 @@
 
         <service
             android:name=".Mt5AutoCloserService"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-            android:exported="true">
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
