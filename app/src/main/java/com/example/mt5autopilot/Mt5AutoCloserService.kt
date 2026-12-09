@@ -44,25 +44,28 @@ class Mt5AutoCloserService : AccessibilityService() {
             Stage.SCANNING -> {
                 if (now - lastActionMs < 1500L) return
 
-                val targetPercent = getSavedTargetPercent()
+                val targetProfitPercent = getSavedTargetPercent()
+                val maxLossPercent = getSavedMaxLossPercent()
                 val balance = findAccountBalance(roots) ?: return
                 if (balance <= 0.0) return
 
                 val overallPnl = findTopLeftOverallPnl(roots) ?: return
                 val currentPercent = (overallPnl / balance) * 100.0
 
-                if (currentPercent >= targetPercent) {
+                val hitTakeProfit = currentPercent >= targetProfitPercent
+                val hitStopLoss = maxLossPercent > 0.0 && currentPercent <= -maxLossPercent
+
+                if (hitTakeProfit || hitStopLoss) {
                     val threeDots = findThreeDotsButton(roots) ?: return
                     val bounds = Rect()
                     threeDots.getBoundsInScreen(bounds)
                     if (!bounds.isEmpty) {
-                        Log.d(
-                            TAG,
-                            String.format(
-                                "Target hit! P&L=%.2f, Balance=%.2f (%.2f%% >= %.2f%%). Tapping ⋮",
-                                overallPnl, balance, currentPercent, targetPercent
-                            )
-                        )
+                        val reason = if (hitTakeProfit) {
+                            "PROFIT TARGET (+${String.format("%.2f", currentPercent)}% >= +$targetProfitPercent%)"
+                        } else {
+                            "MAX LOSS LIMIT (${String.format("%.2f", currentPercent)}% <= -$maxLossPercent%)"
+                        }
+                        Log.d(TAG, "$reason hit! P&L=$overallPnl, Balance=$balance. Tapping ⋮")
                         lastActionMs = now
                         stage = Stage.WAITING_BULK_SHEET
                         gestureTap(bounds.centerX().toFloat(), bounds.centerY().toFloat(), 0L)
@@ -71,10 +74,8 @@ class Mt5AutoCloserService : AccessibilityService() {
             }
 
             Stage.WAITING_BULK_SHEET -> {
-                // Give the bottom Bulk Operations sheet at least 220ms to finish sliding up
                 if (now - lastActionMs < 220L) return
 
-                // Look specifically for the "Close all positions" row in the bottom sheet
                 val closeAllNode = findExactOrLeadingNode(roots, "Close all positions")
                 if (closeAllNode != null) {
                     val bounds = getBestTappableBounds(closeAllNode)
@@ -88,7 +89,6 @@ class Mt5AutoCloserService : AccessibilityService() {
             }
 
             Stage.COOLDOWN -> {
-                // Handle any confirmation popup if broker/MT5 shows one ("Close all" / "Accept")
                 val confirmNode = findConfirmDialogButton(roots)
                 if (confirmNode != null && now - lastActionMs > 300L) {
                     val bounds = getBestTappableBounds(confirmNode)
@@ -98,7 +98,6 @@ class Mt5AutoCloserService : AccessibilityService() {
                         gestureTap(bounds.centerX().toFloat(), bounds.centerY().toFloat(), 50L)
                     }
                 }
-                // Wait 4 seconds after closing before scanning again so closed orders don't re-trigger
                 if (now - lastActionMs > 4000L) {
                     stage = Stage.SCANNING
                 }
@@ -114,6 +113,14 @@ class Mt5AutoCloserService : AccessibilityService() {
         ).toDouble()
     }
 
+    private fun getSavedMaxLossPercent(): Double {
+        val prefs = getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getFloat(
+            MainActivity.KEY_MAX_LOSS_PERCENT,
+            MainActivity.DEFAULT_MAX_LOSS_PERCENT.toFloat()
+        ).toDouble()
+    }
+
     private fun collectVisibleRoots(): List<AccessibilityNodeInfo> {
         val list = mutableListOf<AccessibilityNodeInfo>()
         windows?.forEach { win -> win.root?.let { list.add(it) } }
@@ -123,9 +130,6 @@ class Mt5AutoCloserService : AccessibilityService() {
         return list
     }
 
-    /**
-     * Reads Account Balance from the "Balance:" summary row on MT5's Trade screen.
-     */
     private fun findAccountBalance(roots: List<AccessibilityNodeInfo>): Double? {
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         roots.forEach { walkNodes(it, nodes) }
@@ -133,7 +137,6 @@ class Mt5AutoCloserService : AccessibilityService() {
         for (i in nodes.indices) {
             val text = nodes[i].text?.toString()?.trim() ?: continue
             if (text.equals("Balance:", ignoreCase = true) || text.equals("Balance", ignoreCase = true)) {
-                // Check sibling nodes in the same row first
                 val parent = nodes[i].parent
                 if (parent != null) {
                     for (c in 0 until parent.childCount) {
@@ -142,7 +145,6 @@ class Mt5AutoCloserService : AccessibilityService() {
                         if (parsed != null && parsed > 0.0) return parsed
                     }
                 }
-                // Fallback: check the next couple of text nodes
                 for (j in (i + 1)..minOf(i + 3, nodes.lastIndex)) {
                     val nextText = nodes[j].text?.toString() ?: continue
                     val parsed = parseCurrencyNumber(nextText)
@@ -153,10 +155,6 @@ class Mt5AutoCloserService : AccessibilityService() {
         return null
     }
 
-    /**
-     * Reads the top-left Overall Floating P&L displayed directly under the "Trade" header
-     * (e.g. "12.50 USD" or "-4.20 USD" in the upper-left quadrant of the screen).
-     */
     private fun findTopLeftOverallPnl(roots: List<AccessibilityNodeInfo>): Double? {
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         roots.forEach { walkNodes(it, nodes) }
@@ -175,7 +173,6 @@ class Mt5AutoCloserService : AccessibilityService() {
             node.getBoundsInScreen(b)
             if (b.isEmpty) continue
 
-            // Top-left header region: left half of screen, top 28% of screen
             if (b.left < screenWidth * 0.55 && b.top in 30..(screenHeight * 0.28).toInt()) {
                 val parsed = parseCurrencyNumber(raw)
                 if (parsed != null && b.top < smallestTop) {
@@ -188,7 +185,6 @@ class Mt5AutoCloserService : AccessibilityService() {
     }
 
     private fun parseCurrencyNumber(raw: String): Double? {
-        // Strip currency suffix like "USD", spaces, and thousand commas (e.g. "1 250.40 USD" -> "1250.40")
         val cleaned = raw
             .replace(Regex("[A-Za-z$]"), "")
             .replace(" ", "")
@@ -258,9 +254,6 @@ class Mt5AutoCloserService : AccessibilityService() {
         return null
     }
 
-    /**
-     * Walks up to the clickable row container in the bottom sheet so we tap the full row bounds cleanly.
-     */
     private fun getBestTappableBounds(node: AccessibilityNodeInfo): Rect {
         var current: AccessibilityNodeInfo? = node
         while (current != null) {
