@@ -151,6 +151,21 @@ class Mt5AutoCloserService : AccessibilityService() {
         return null
     }
 
+
+    private fun ratioBuySellFallback(isBuy: Boolean): Rect {
+        val w = resources.displayMetrics.widthPixels
+        val h = resources.displayMetrics.heightPixels
+        if (w <= 0 || h <= 0) return Rect()
+
+        val top = (h * 0.11f).toInt()
+        val bottom = (h * 0.19f).toInt()
+        return if (isBuy) {
+            Rect((w * 0.54f).toInt(), top, (w * 0.96f).toInt(), bottom)
+        } else {
+            Rect((w * 0.04f).toInt(), top, (w * 0.46f).toInt(), bottom)
+        }
+    }
+
     private fun triggerEntrySequence(isBuy: Boolean) {
         if (entryInFlight || stage != Stage.SCANNING) return
         val roots = collectVisibleRoots()
@@ -158,8 +173,10 @@ class Mt5AutoCloserService : AccessibilityService() {
 
         val buttonLabel = if (isBuy) "BUY" else "SELL"
         val existingActionNode = findExactOrLeadingNode(roots, buttonLabel)
+        val fallbackRect = ratioBuySellFallback(isBuy)
 
-        if (existingActionNode != null) {
+        if (existingActionNode != null || !fallbackRect.isEmpty) {
+            Log.d(TAG, "Proceeding with $buttonLabel (nodeFound=${existingActionNode != null}, fallback=$fallbackRect)")
             executeSignalAndSwitchToTrades(roots, isBuy)
         } else {
             val chartsTab = findExactOrLeadingNode(roots, "Charts") ?: return
@@ -255,18 +272,17 @@ class Mt5AutoCloserService : AccessibilityService() {
         val tradeCount = getSavedTradeCount().coerceAtLeast(1)
         val buttonLabel = if (isBuy) "BUY" else "SELL"
         val actionNode = findExactOrLeadingNode(roots, buttonLabel)
-        if (actionNode == null) {
-            entryInFlight = false
-            return
-        }
-        val actionBounds = getBestTappableBounds(actionNode)
+        val nodeBounds = actionNode?.let { getBestTappableBounds(it) } ?: Rect()
+        val actionBounds = if (!nodeBounds.isEmpty) nodeBounds else ratioBuySellFallback(isBuy)
         if (actionBounds.isEmpty) {
             entryInFlight = false
             return
         }
+        Log.d(TAG, "$buttonLabel bounds=${actionBounds} (fromNode=${!nodeBounds.isEmpty})")
 
         val tradesTabNode = findExactOrLeadingNode(roots, "Trades")
-        val tradesTabBounds = tradesTabNode?.let { getBestTappableBounds(it) }
+        val tabNodeBounds = tradesTabNode?.let { getBestTappableBounds(it) } ?: Rect()
+        val tradesTabBounds = if (!tabNodeBounds.isEmpty) tabNodeBounds else ratioTradesTabFallback()
 
         entryInFlight = true
         val tapSpacingMs = 90L
@@ -275,7 +291,8 @@ class Mt5AutoCloserService : AccessibilityService() {
         }
 
         val switchDelayMs = (tradeCount * tapSpacingMs) + 120L
-        if (tradesTabBounds != null && !tradesTabBounds.isEmpty) {
+        if (!tradesTabBounds.isEmpty) {
+            Log.d(TAG, "Trades tab bounds=${tradesTabBounds} after ${switchDelayMs}ms")
             gestureTap(tradesTabBounds.centerX().toFloat(), tradesTabBounds.centerY().toFloat(), switchDelayMs)
         }
 
