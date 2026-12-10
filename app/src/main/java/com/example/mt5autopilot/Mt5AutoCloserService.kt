@@ -269,12 +269,12 @@ class Mt5AutoCloserService : AccessibilityService() {
         val tradesTabBounds = tradesTabNode?.let { getBestTappableBounds(it) }
 
         entryInFlight = true
-        val tapSpacingMs = 180L
+        val tapSpacingMs = 90L
         for (i in 0 until tradeCount) {
             gestureTap(actionBounds.centerX().toFloat(), actionBounds.centerY().toFloat(), i * tapSpacingMs)
         }
 
-        val switchDelayMs = (tradeCount * tapSpacingMs) + 220L
+        val switchDelayMs = (tradeCount * tapSpacingMs) + 120L
         if (tradesTabBounds != null && !tradesTabBounds.isEmpty) {
             gestureTap(tradesTabBounds.centerX().toFloat(), tradesTabBounds.centerY().toFloat(), switchDelayMs)
         }
@@ -425,7 +425,7 @@ class Mt5AutoCloserService : AccessibilityService() {
     private fun gestureTap(x: Float, y: Float, delayMs: Long) {
         mainHandler.postDelayed({
             val path = Path().apply { moveTo(x, y) }
-            val stroke = GestureDescription.StrokeDescription(path, 0L, 80L)
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 35L)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
             val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
